@@ -1,0 +1,11 @@
+{
+  "name": "claude-mods",
+  "owner": { "name": "Maxim-Dubreil" },
+  "plugins": [
+    {
+      "name": "topic-quotes",
+      "source": "./plugins/topic-quotes",
+      "description": "Per-topic buttons on Claude's replies: quote a topic's title, or open a side thread about it in a pane."
+    }
+  ]
+}
