@@ -1,28 +1,22 @@
 import type { ClientSurface, RenderElement } from 'claude-code'
 
-/** Props the hooks module hands to the band: the tip to show. */
-export type TipBandProps = { tip: string }
+/** Props the hooks module hands to the band: the tip and the active pet's text frames. */
+export type TipBandProps = {
+  tip: string
+  /** Pet frames, one per tick; null when the pet is drawn outside the band (SVG). */
+  frames: readonly string[] | null
+  /** Pet frame for reduced motion. */
+  still: string
+}
 
 type BandState = { tick: number }
 
 const TICK_MS = 100
-// One animation cycle = 5 s: the cat waves, blinks, and a shine sweeps the tip.
+// One animation cycle = 5 s: the pet plays its frames all along, and a shine sweeps the tip once.
 const CYCLE = 50
-const WAVE_END = 10
-const BLINK_AT = 32
 const SWEEP_START = 8
 const SWEEP_TICKS = 30
 const SHINE_WIDTH = 5
-
-const CAT_IDLE = '=^･ω･^= '
-const CAT_WAVE = '=^･ω･^=ﾉ'
-const CAT_BLINK = '=^-ω-^= '
-
-function catFrame(t: number): string {
-  if (t < WAVE_END) return t % 4 < 2 ? CAT_WAVE : CAT_IDLE
-  if (t === BLINK_AT || t === BLINK_AT + 1) return CAT_BLINK
-  return CAT_IDLE
-}
 
 /** Index of the first shining character (may be negative while entering), or null outside the sweep. */
 function shineStart(t: number, length: number): number | null {
@@ -31,7 +25,7 @@ function shineStart(t: number, length: number): number | null {
   return Math.floor((step / SWEEP_TICKS) * (length + SHINE_WIDTH)) - SHINE_WIDTH
 }
 
-/** Animated tip band: a waving cat, a pulsing label and a shine sweeping the tip. */
+/** Animated tip band: the pet's text frames, a pulsing label and a shine sweeping the tip. */
 export function TipBand(props: TipBandProps, surface: ClientSurface<BandState>): RenderElement {
   const { Box, Text } = surface.elements
   const isStill = surface.isMotionReduced
@@ -45,22 +39,33 @@ export function TipBand(props: TipBandProps, surface: ClientSurface<BandState>):
     })
   }
 
-  const t = isStill ? CYCLE - 1 : (surface.state?.tick ?? 0) % CYCLE
+  const tick = surface.state?.tick ?? 0
+  const t = isStill ? CYCLE - 1 : tick % CYCLE
+  const frames = props.frames
+  const pet = isStill || frames === null ? props.still : (frames[tick % frames.length] ?? props.still)
   const tip = props.tip
   const from = shineStart(t, tip.length)
-  const to = from === null ? 0 : from + SHINE_WIDTH
-  const before = from === null ? tip : tip.slice(0, Math.max(0, from))
-  const shine = from === null ? '' : tip.slice(Math.max(0, from), Math.max(0, to))
-  const after = from === null ? '' : tip.slice(Math.max(0, to))
+  const [before, shine, after] =
+    from === null
+      ? [tip, '', '']
+      : [
+          tip.slice(0, Math.max(0, from)),
+          tip.slice(Math.max(0, from), Math.max(0, from + SHINE_WIDTH)),
+          tip.slice(Math.max(0, from + SHINE_WIDTH)),
+        ]
   const isPulseOn = t % 10 < 5
 
   return (
-    <Box flexDirection="row" gap={1} borderStyle="round" borderColor="claude" paddingX={1}>
-      <Text color="claude" mono>{catFrame(t)}</Text>
-      <Text color={isPulseOn ? 'claude' : 'warning'} weight="bold">
+    <Box flexDirection="row" gap={1}>
+      {frames !== null && (
+        <Text color="claude" size="footnote" weight="bold" mono>
+          {pet}
+        </Text>
+      )}
+      <Text color={isPulseOn ? 'claude' : 'warning'} size="footnote" weight="bold">
         Tip
       </Text>
-      <Text wrap="truncate-end">
+      <Text size="footnote" wrap="truncate-end">
         <Text>{before}</Text>
         <Text color="claude" weight="bold">{shine}</Text>
         <Text>{after}</Text>

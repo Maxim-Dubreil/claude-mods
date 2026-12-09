@@ -1,11 +1,14 @@
-import { atom, read, update } from 'claude-code'
+import { atom, derive, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
+
+import { DEFAULT_PET, PETS, findPet, petById } from './pets/index.js'
 
 const ROTATE_MS = 15_000
 
 const index = atom({ plugin: 'wait-tips', key: 'index' } as const, 0)
 const userTips = atom({ plugin: 'wait-tips', key: 'userTips' } as const, [])
 const learnedTips = atom({ plugin: 'wait-tips', key: 'learnedTips' } as const, [])
+const petId = atom({ plugin: 'wait-tips', key: 'pet' } as const, DEFAULT_PET.id)
 
 // Only facts verified for this setup (desktop app Code tab + installed plugins).
 const BASE_TIPS: readonly string[] = [
@@ -23,8 +26,10 @@ const BASE_TIPS: readonly string[] = [
   '`/tip add <texte>` ajoute ton propre tip. `/tip learn` en tire de tes conversations.',
 ]
 
+const allTips = derive([userTips, learnedTips], (mine, learned) => [...BASE_TIPS, ...mine, ...learned])
+
 const HELP =
-  'Usage : `/tip add <texte>` · `/tip list` · `/tip rm <n>` · `/tip learn` · `/tip forget`'
+  'Usage : `/tip add <texte>` · `/tip list` · `/tip rm <n>` · `/tip learn` · `/tip forget` · `/tip pet [nom]`'
 
 // Limits for /tip learn: keep the scan fast and the model prompt small.
 const LEARN_SESSIONS = 30
@@ -32,6 +37,7 @@ const LEARN_TAIL_BYTES = 512 * 1024
 const LEARN_MAX_PROMPTS = 300
 const LEARN_PROMPT_CHARS = 400
 const LEARN_MAX_TIPS = 12
+const LEARN_READ_BATCH = 8
 
 const LEARN_SYSTEM = `Tu reçois les messages qu'une personne a tapés dans Claude Code au fil de ses sessions récentes, du plus récent au plus ancien, séparés par "---".
 Repère ce qui revient : mêmes questions, mêmes consignes répétées, mêmes manipulations.
@@ -89,25 +95,37 @@ async function collectPrompts($: EngineInterface): Promise<string[]> {
       ? parentDir(parentDir(transcriptPath))
       : `${(await $.env.get('HOME')) ?? ''}/.claude/projects`
 
-  const files: { path: string; size: number; mtimeMs: number }[] = []
-  for (const project of await $.fs.list(projectsDir)) {
-    if (project.kind !== 'dir') continue
-    const dir = `${projectsDir}/${project.name}`
-    for (const entry of await $.fs.list(dir)) {
-      if (entry.kind === 'file' && entry.name.endsWith('.jsonl')) {
-        files.push({ path: `${dir}/${entry.name}`, size: entry.size, mtimeMs: entry.mtimeMs })
-      }
-    }
-  }
-  files.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  const projects = (await $.fs.list(projectsDir)).filter(entry => entry.kind === 'dir')
+  const listings = await Promise.all(
+    projects.map(async project => {
+      const dir = `${projectsDir}/${project.name}`
+      return (await $.fs.list(dir))
+        .filter(entry => entry.kind === 'file' && entry.name.endsWith('.jsonl'))
+        .map(entry => ({ path: `${dir}/${entry.name}`, size: entry.size, mtimeMs: entry.mtimeMs }))
+    }),
+  )
+  const files = listings
+    .flat()
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    .slice(0, LEARN_SESSIONS)
 
   const prompts: string[] = []
-  for (const file of files.slice(0, LEARN_SESSIONS)) {
-    const offset = Math.max(0, file.size - LEARN_TAIL_BYTES)
-    const text = await $.fs.read(file.path, { offset, length: file.size - offset })
-    const found = text.split('\n').map(typedPrompt).filter((p): p is string => p !== null)
-    prompts.push(...found.reverse())
-    if (prompts.length >= LEARN_MAX_PROMPTS) break
+  for (let i = 0; i < files.length && prompts.length < LEARN_MAX_PROMPTS; i += LEARN_READ_BATCH) {
+    const tails = await Promise.all(
+      files.slice(i, i + LEARN_READ_BATCH).map(file => {
+        const offset = Math.max(0, file.size - LEARN_TAIL_BYTES)
+        return $.fs.read(file.path, { offset, length: file.size - offset })
+      }),
+    )
+    for (const text of tails) {
+      const found = text
+        .split('\n')
+        // Cheap pre-filter: skips parsing the large assistant and tool rows.
+        .filter(line => line.includes('"type":"user"'))
+        .map(typedPrompt)
+        .filter((p): p is string => p !== null)
+      prompts.push(...found.reverse())
+    }
   }
   return prompts.slice(0, LEARN_MAX_PROMPTS)
 }
@@ -131,27 +149,34 @@ async function learnTips($: EngineInterface, prompts: readonly string[]): Promis
     .slice(0, LEARN_MAX_TIPS)
 }
 
-async function loadList($: EngineInterface, key: 'userTips' | 'learnedTips'): Promise<string[]> {
-  const stored = await $.store.get(key)
-  return Array.isArray(stored) ? stored.filter((t): t is string => typeof t === 'string') : []
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((t): t is string => typeof t === 'string') : []
+}
+
+function bulleted(tips: readonly string[]): string {
+  return tips.map(t => `- ${t}`).join('\n')
 }
 
 export const register: Register = on => {
   let timer: Timer | undefined
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({
-      name: 'tip',
-      description: 'Tips affichés pendant que Claude bosse : add, list, rm, learn, forget',
-    })
-    const mine = await loadList($, 'userTips')
-    const learned = await loadList($, 'learnedTips')
-    await update($, userTips, () => mine)
-    await update($, learnedTips, () => learned)
-    const storedIndex = await $.store.get('index')
-    if (typeof storedIndex === 'number') {
-      await update($, index, () => storedIndex)
-    }
+    const [, mine, learned, storedPet, storedIndex] = await Promise.all([
+      $.command.register({
+        name: 'tip',
+        description: 'Tips affichés pendant que Claude bosse : add, list, rm, learn, forget, pet',
+      }),
+      $.store.get(userTips.ref.key),
+      $.store.get(learnedTips.ref.key),
+      $.store.get(petId.ref.key),
+      $.store.get(index.ref.key),
+    ])
+    await Promise.all([
+      update($, userTips, () => stringList(mine)),
+      update($, learnedTips, () => stringList(learned)),
+      update($, petId, () => findPet(typeof storedPet === 'string' ? storedPet : DEFAULT_PET.id).id),
+      update($, index, () => (typeof storedIndex === 'number' ? storedIndex : 0)),
+    ])
 
     return next(e)
   })
@@ -165,7 +190,7 @@ export const register: Register = on => {
       })
       const advanced = await update($, index, i => i + 1)
       // Persist so the next session continues the rotation instead of replaying the first tips.
-      await $.store.set('index', advanced)
+      await $.store.set(index.ref.key, advanced)
     }
 
     return next(e)
@@ -181,14 +206,14 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'tip' }, async ($, e) => {
-    const [verb = '', ...rest] = e.args.trim().split(/\s+/)
-    const arg = e.args.trim().slice(verb.length).trim()
+    const args = e.args.trim()
+    const [verb = '', ...rest] = args.split(/\s+/)
+    const arg = args.slice(verb.length).trim()
     const tips = await read($, userTips)
 
     if (verb === 'add' && arg !== '') {
       const updated = [...tips, arg]
-      await update($, userTips, () => updated)
-      await $.store.set('userTips', updated)
+      await Promise.all([update($, userTips, () => updated), $.store.set(userTips.ref.key, updated)])
       return { text: `Tip ajouté (${updated.length} perso).` }
     }
 
@@ -196,7 +221,7 @@ export const register: Register = on => {
       const learned = await read($, learnedTips)
       const lines = [
         tips.length === 0 ? 'Aucun tip perso.' : tips.map((t, i) => `${i + 1}. ${t}`).join('\n'),
-        learned.length === 0 ? 'Aucun tip appris (`/tip learn`).' : `Appris :\n${learned.map(t => `- ${t}`).join('\n')}`,
+        learned.length === 0 ? 'Aucun tip appris (`/tip learn`).' : `Appris :\n${bulleted(learned)}`,
       ]
       return { text: lines.join('\n\n') }
     }
@@ -207,8 +232,7 @@ export const register: Register = on => {
         return { text: `Numéro invalide : choisis entre 1 et ${tips.length}.` }
       }
       const updated = tips.filter((_, i) => i !== n - 1)
-      await update($, userTips, () => updated)
-      await $.store.set('userTips', updated)
+      await Promise.all([update($, userTips, () => updated), $.store.set(userTips.ref.key, updated)])
       return { text: `Tip ${n} supprimé.` }
     }
 
@@ -218,11 +242,8 @@ export const register: Register = on => {
         const prompts = await collectPrompts($)
         if (prompts.length === 0) return { text: 'Aucun message trouvé dans tes sessions.' }
         const learned = await learnTips($, prompts)
-        await update($, learnedTips, () => learned)
-        await $.store.set('learnedTips', learned)
-        return {
-          text: `${learned.length} tips appris sur ${prompts.length} messages :\n${learned.map(t => `- ${t}`).join('\n')}`,
-        }
+        await Promise.all([update($, learnedTips, () => learned), $.store.set(learnedTips.ref.key, learned)])
+        return { text: `${learned.length} tips appris sur ${prompts.length} messages :\n${bulleted(learned)}` }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
         return { text: `Échec de /tip learn : ${reason}` }
@@ -231,9 +252,22 @@ export const register: Register = on => {
       }
     }
 
+    if (verb === 'pet') {
+      const current = await read($, petId)
+      if (arg === '') {
+        const lines = PETS.map(p => `${p.id === current ? '▸' : ' '} \`${p.id}\` : ${p.label}`)
+        return { text: `Pets (\`/tip pet <nom>\` pour changer) :\n${lines.join('\n')}` }
+      }
+      const chosen = petById(arg)
+      if (chosen === undefined) {
+        return { text: `Pet inconnu : ${arg}. Choix : ${PETS.map(p => p.id).join(', ')}.` }
+      }
+      await Promise.all([update($, petId, () => chosen.id), $.store.set(petId.ref.key, chosen.id)])
+      return { text: `Pet : ${chosen.id}.` }
+    }
+
     if (verb === 'forget') {
-      await update($, learnedTips, () => [])
-      await $.store.delete('learnedTips')
+      await Promise.all([update($, learnedTips, () => []), $.store.delete(learnedTips.ref.key)])
       return { text: 'Tips appris effacés.' }
     }
 
@@ -245,21 +279,42 @@ export const register: Register = on => {
       return next(e)
     }
 
-    const all = [...BASE_TIPS, ...(await read($, userTips)), ...(await read($, learnedTips))]
-    const tip = all[(await read($, index)) % all.length] ?? ''
+    const [tips, i, id] = await Promise.all([read($, allTips), read($, index), read($, petId)])
+    const tip = tips[i % tips.length] ?? ''
+    const pet = findPet(id)
     const table = $.ui.resolve(e)
 
     // Phones and VS Code have no Client: they get a still, colored line.
-    if ('Client' in table) {
-      const { Client } = table
-      return <Client key="tip-band" module="./tip-band.tsx" props={{ tip }} />
+    if (!('Client' in table)) {
+      const { Text } = table
+      return (
+        <Text wrap="truncate-end">
+          <Text color="claude" weight="bold">{pet.still} Tip </Text>
+          {tip}
+        </Text>
+      )
     }
-    const { Text } = table
+
+    const { Box, Client } = table
+    // Only desktop draws SVG: elsewhere an SVG pet falls back to its text frames.
+    const Svg = 'Svg' in table ? table.Svg : undefined
+    const svg = Svg === undefined ? undefined : pet.svg
+    const band = (
+      <Client
+        key="tip-band"
+        module="./tip-band.tsx"
+        flexGrow={1}
+        props={{ tip, frames: svg === undefined ? (pet.frames ?? [pet.still]) : null, still: pet.still }}
+      />
+    )
+    if (Svg === undefined || svg === undefined) return band
+
+    // An SVG pet sits at the right end of the band, playing toward the tip.
     return (
-      <Text wrap="truncate-end">
-        <Text color="claude" weight="bold">=^･ω･^= Tip </Text>
-        {tip}
-      </Text>
+      <Box flexDirection="row" alignItems="center" gap={1}>
+        {band}
+        <Svg source={svg.source} alt={pet.label} width={svg.width} height={svg.height} />
+      </Box>
     )
   })
 }

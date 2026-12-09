@@ -10,7 +10,7 @@
     {
       "name": "wait-tips",
       "source": "./plugins/wait-tips",
-      "description": "A cat shows you a rotating tip above the prompt while Claude works; /tip adds your own or learns them from your conversations."
+      "description": "A rotating tip and an animated pet above the prompt while Claude works; /tip adds your own or learns them from your conversations."
     }
   ]
 }

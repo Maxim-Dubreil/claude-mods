@@ -1,10 +1,10 @@
 # wait-tips
 
-While Claude works on your prompt, a small cat shows a tip in a band above the prompt box. The tip changes every 15 seconds and the band goes away when the turn ends.
+While Claude works on your prompt, a tip shows in a band above the prompt box. The tip changes every 15 seconds and the band goes away when the turn ends.
 
 ## What you see
 
-- **A cat** (`=^･ω･^=`) that waves at the tip and blinks now and then.
+- **A pet** keeping you company (see [Pets](#pets)).
 - **A pulsing `Tip` label** and **a shine** that sweeps across the tip text.
 - Colors come from the app theme (`claude`, `warning`), so light and dark modes both work.
 - The animation pauses when the window loses focus, and stays still if you turned on reduced motion.
@@ -19,6 +19,17 @@ While Claude works on your prompt, a small cat shows a tip in a band above the p
 | `/tip rm <n>` | Removes your tip number `n`. |
 | `/tip learn` | Reads your recent conversations and writes tips about what you keep asking. |
 | `/tip forget` | Clears the learned tips. |
+| `/tip pet [name]` | Lists the pets, or switches to the one named. |
+
+### Pets
+
+| Pet | Look |
+| --- | --- |
+| `sparkle` (default) | A Claude-style sparkle (`✻`) that grows and shrinks, left of the tip. |
+| `cat` | A drawn cat at the right end of the band, batting a ball toward the tip. Desktop only; elsewhere it shows `ᓚᘏᗢ`. |
+| `kitty` | A text cat (`=^･ω･^=`) that waves at the tip and blinks. |
+
+Your choice is kept in the mod's local store. Each pet is one file in `hooks/pets/`: add a file and list it in `hooks/pets/index.ts` to add a pet.
 
 ### `/tip learn`
 

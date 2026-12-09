@@ -5,7 +5,7 @@ My Claude Code mods, packaged as a plugin marketplace.
 | Mod | What it does |
 | --- | --- |
 | [`topic-quotes`](plugins/topic-quotes) | Per-topic buttons on Claude's replies: quote a topic's title, or open a side thread about it in a pane. |
-| [`wait-tips`](plugins/wait-tips) | A cat shows you a rotating tip above the prompt while Claude works; `/tip` adds your own or learns them from your conversations. |
+| [`wait-tips`](plugins/wait-tips) | A rotating tip and an animated pet above the prompt while Claude works; `/tip` adds your own or learns them from your conversations. |
 
 ## Install
 
