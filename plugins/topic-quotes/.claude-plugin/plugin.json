@@ -1,6 +1,6 @@
 {
   "name": "topic-quotes",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Per-topic buttons on Claude's replies: quote a topic's title, or open a side thread about it in a pane.",
   "types": "./types/index.d.ts"
 }

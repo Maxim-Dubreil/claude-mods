@@ -28,3 +28,5 @@ In the desktop app (where `/plugin` does not run): click **+** next to the promp
 ## Adding a mod
 
 Put it in `plugins/<mod-name>/` and add an entry to `.claude-plugin/marketplace.json`.
+
+Screenshots go in `docs/screenshots/<mod-name>/`, outside the plugin folder, so installs do not download them. Bump the mod's `version` in `plugins/<mod-name>/.claude-plugin/plugin.json` with each change.
