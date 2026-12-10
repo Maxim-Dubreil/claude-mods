@@ -6,6 +6,11 @@
       "name": "topic-quotes",
       "source": "./plugins/topic-quotes",
       "description": "Per-topic buttons on Claude's replies: quote a topic's title, or open a side thread about it in a pane."
+    },
+    {
+      "name": "wait-tips",
+      "source": "./plugins/wait-tips",
+      "description": "A rotating tip and an animated pet above the prompt while Claude works; /tip adds your own or learns them from your conversations."
     }
   ]
 }

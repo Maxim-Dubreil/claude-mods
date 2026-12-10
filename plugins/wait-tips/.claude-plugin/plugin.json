@@ -1,0 +1,6 @@
+{
+  "name": "wait-tips",
+  "version": "0.2.0",
+  "description": "A rotating tip and an animated pet above the prompt while Claude works; /tip adds your own or learns them from your conversations.",
+  "types": "./types/index.d.ts"
+}
